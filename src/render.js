@@ -96,13 +96,11 @@ function activityChart(prs, fetchedAt) {
 
 const prRow = (pr, hidden = false) => `
           <li class="pr"${hidden ? " hidden" : ""}>
-            <span class="state" title="Merged">${icon("merged")}<span class="sr">Merged</span></span>
-            <a class="pr-title" href="${esc(pr.url)}" target="_blank" rel="noopener">${esc(pr.title)}</a>
-            <span class="pr-meta">
-              <span>#${pr.number}</span>
-              <span>${monthYear(pr.mergedAt)}</span>
-              <span class="diff"><span class="add">+${compact(pr.additions)}</span> <span class="del">−${compact(pr.deletions)}</span></span>
-            </span>
+            <a href="${esc(pr.url)}" target="_blank" rel="noopener">
+              <span class="state">${icon("merged")}<span class="sr">Merged</span></span>
+              <span class="pr-title">${esc(pr.title)}</span>
+              <span class="pr-meta"><span>#${pr.number}</span><time datetime="${pr.mergedAt}">${monthYear(pr.mergedAt)}</time></span>
+            </a>
           </li>`;
 
 // On /check, long lists show the newest PRs and reveal the rest in steps.
@@ -123,107 +121,78 @@ const prList = (prs, foldLong) => {
           </div>` : ""}`;
 };
 
-const repoLinkLine = (r) => `<div class="fold-top">${r.description ? `<p class="desc">${esc(r.description)}</p>` : ""}<a class="repo-link" href="${esc(r.url)}" target="_blank" rel="noopener">View repo${icon("arrow")}</a></div>`;
+// Offer a project filter on large /check results.
+const FILTER_MIN_REPOS = 10;
 
-// opts.foldLong: fold long PR lists. opts.closed: show a one-line row that opens to the PRs.
-const repoRow = (r, i, { foldLong = false, closed = false } = {}) => {
-  const [owner, name] = r.nameWithOwner.split("/");
-  const lang = r.primaryLanguage
-    ? `<span class="lang"><i style="background:${esc(r.primaryLanguage.color ?? "#888")}"></i>${esc(r.primaryLanguage.name)}</span>`
-    : "";
-  const stars = `<span class="stars">${icon("star")}<span class="sr">Stars: </span>${compact(r.stargazerCount)}</span>`;
-  const desc = r.description ? `<p class="desc">${esc(r.description)}</p>` : "";
-  const body = closed
-    ? `<details class="repo-body">
-          <summary class="repo-head">
-            <span class="fold-name" translate="no"><span class="muted">${esc(owner)} / </span>${esc(name)}</span>
-            <span class="repo-meta"><span>${plural(r.prs.length, "PR")}</span>${lang}${stars}</span>
-          </summary>
-          ${repoLinkLine(r)}
-          ${prList(r.prs, foldLong)}
-        </details>`
-    : `<details class="repo-body" open>
-          <summary class="repo-sum">
-            <span class="repo-head">
-              <a class="repo-name" href="${esc(r.url)}" target="_blank" rel="noopener" translate="no"><span class="muted">${esc(owner)} / </span>${esc(name)}</a>
-              <span class="repo-meta">${lang}${stars}</span>
-            </span>
-          </summary>
-          ${desc}
-          ${prList(r.prs, foldLong)}
-        </details>`;
-  return `
-      <li class="repo${closed ? " fold" : ""}" data-featured="${i}" data-stars="${r.stargazerCount}" data-recent="${r.prs[0].mergedAt}" data-prs="${r.prs.length}">
-        <span class="rank" aria-hidden="true">${i + 1}</span>
-        <img class="owner" src="${esc(r.owner.avatarUrl)}&s=72" alt="" width="36" height="36" loading="lazy">
-        ${body}
-      </li>`;
-};
-
-// ---------- organization groups (/check, big accounts) ----------
-
-// From this many repos on, a /check page becomes an index: every row starts closed.
-const INDEX_MIN_REPOS = 10;
-
-// Show this many repo chips before folding the rest behind a "more" chip.
-const CHIP_LIMIT = 6;
-
-const prCount = (x) => x.prCount ?? x.prs.length;
-const mostPrsFirst = (a, b) => prCount(b) - prCount(a) || b.stargazerCount - a.stargazerCount;
-
-// GitHub organizations with two or more repos become one group; everything else, including
-// repos under a person's account, stays as its own row.
-function groupByOrg(repos) {
-  const orgs = new Map();
+function groupByOwner(repos, defaultSort) {
+  const groups = new Map();
   for (const repo of repos) {
-    const org = repo.owner.__typename === "Organization" ? repo.owner.login : repo.nameWithOwner;
-    if (!orgs.has(org)) orgs.set(org, []);
-    orgs.get(org).push(repo);
+    const { login, name, avatarUrl } = repo.owner;
+    if (!groups.has(login)) {
+      groups.set(login, { login, name: name || login, avatarUrl, repos: [], prCount: 0, stargazerCount: 0, recent: "" });
+    }
+    const group = groups.get(login);
+    group.repos.push(repo);
+    group.prCount += repo.prs.length;
+    group.stargazerCount += repo.stargazerCount;
+    if (repo.prs[0].mergedAt > group.recent) group.recent = repo.prs[0].mergedAt;
   }
-  return [...orgs.values()]
-    .map((list) =>
-      list.length === 1
-        ? list[0]
-        : {
-            name: list[0].owner.login,
-            avatarUrl: list[0].owner.avatarUrl,
-            repos: [...list].sort(mostPrsFirst),
-            prCount: list.reduce((n, r) => n + r.prs.length, 0),
-            stargazerCount: list.reduce((n, r) => n + r.stargazerCount, 0),
-            recent: list.reduce((m, r) => (r.prs[0].mergedAt > m ? r.prs[0].mergedAt : m), ""),
-          },
-    )
-    .sort(mostPrsFirst);
+  // Map insertion order preserves the first featured project for each owner.
+  const items = [...groups.values()];
+  if (defaultSort === "prs") items.sort((a, b) => b.prCount - a.prCount || b.stargazerCount - a.stargazerCount);
+  if (defaultSort === "stars") {
+    const byStars = (a, b) => b.stargazerCount - a.stargazerCount;
+    items.sort(byStars);
+    for (const owner of items) owner.repos.sort(byStars);
+  }
+  return items;
 }
 
-// One repo's PRs show at a time; the chips choose which. Without JavaScript the first still shows.
-const orgRow = (g, i) => {
-  const shown = g.repos.length > CHIP_LIMIT + 1 ? CHIP_LIMIT : g.repos.length;
-  const panelId = (n) => `org-${i}-repo-${n}`;
-  const chips = g.repos.map((r, n) => {
-    const name = r.nameWithOwner.split("/")[1];
-    return `<button class="chip" type="button" aria-pressed="${n === 0}" aria-controls="${panelId(n)}" aria-label="${esc(name)}, ${plural(r.prs.length, "PR")}"${n < shown ? "" : " hidden"}><span translate="no">${esc(name)}</span>${r.prs.length.toLocaleString("en-US")}</button>`;
-  });
-  const panels = g.repos.map((r, n) => `
-          <div class="chip-panel" id="${panelId(n)}" data-name="${esc(r.nameWithOwner.split("/")[1])}"${n === 0 ? "" : " hidden"}>
-            ${repoLinkLine(r)}
-            ${prList(r.prs, true)}
-          </div>`);
+const sortData = (item, index) =>
+  `data-featured="${index}" data-stars="${item.stargazerCount}" data-recent="${item.recent ?? item.prs[0].mergedAt}" data-prs="${item.prCount ?? item.prs.length}"`;
+
+function projectRow(repo, index, { check }, multiple) {
+  const name = repo.nameWithOwner.split("/")[1];
+  const lang = repo.primaryLanguage;
+  const language = lang ? `<span class="lang"><i style="background:${esc(lang.color ?? "#888")}"></i>${esc(lang.name)}</span>` : "";
+  const link = (label) => `<a class="project-link" aria-label="View ${esc(repo.nameWithOwner)} on GitHub" href="${esc(repo.url)}" target="_blank" rel="noopener">${label}${icon("arrow")}</a>`;
+  const title = `<span class="project-name" translate="no">${esc(name)}</span>`;
+  const description = repo.description ? `<p class="desc">${esc(repo.description)}</p>` : "";
+  const prs = prList(repo.prs, check);
+  // A single project needs just one disclosure, on the owner.
+  if (!multiple) return `<div class="project">
+            <div class="project-head">${link(title)}${language}</div>
+            ${description}
+            ${prs}
+          </div>`;
+  return `<details class="project" ${sortData(repo, index)}>
+            <summary class="project-head">
+              <span class="project-title">${title}${link("")}</span>
+              <span class="project-meta">${language}<span>${plural(repo.prs.length, "contribution")}</span></span>
+            </summary>
+            ${description}
+            ${prs}
+          </details>`;
+}
+
+function ownerRow(group, index, opts) {
+  const { repos, name, login, avatarUrl, prCount, stargazerCount } = group;
   return `
-      <li class="repo fold org" data-featured="${i}" data-stars="${g.stargazerCount}" data-recent="${g.recent}" data-prs="${g.prCount}">
-        <span class="rank" aria-hidden="true">${i + 1}</span>
-        <img class="owner" src="${esc(g.avatarUrl)}&s=72" alt="" width="36" height="36" loading="lazy">
-        <details class="repo-body">
-          <summary class="repo-head">
-            <span class="fold-name" translate="no">${esc(g.name)}</span>
-            <span class="repo-meta"><span>${plural(g.prCount, "PR")} in ${g.repos.length} repos</span><span class="stars">${icon("star")}<span class="sr">Stars: </span>${compact(g.stargazerCount)}</span></span>
+      <li ${sortData(group, index)}>
+        <details class="org">
+          <summary class="owner-head">
+            <img src="${esc(avatarUrl)}&s=80" alt="" width="40" height="40" loading="lazy">
+            <span class="owner-info">
+              <strong translate="no">${esc(name)}</strong>
+              <span class="total">${plural(repos.length, "project")} · ${plural(prCount, "contribution")}</span>
+              ${opts.showFilter ? '<span class="matches"></span>' : ""}
+            </span>
+            <span class="stars">${icon("star")}<span class="sr">GitHub stars across these projects: </span>${compact(stargazerCount)}</span>
           </summary>
-          <div class="chips" role="group" aria-label="Repos in ${esc(g.name)}">${chips.join("")}${shown < g.repos.length ? `<button class="chip chip-more" type="button">${g.repos.length - shown} more</button>` : ""}</div>${panels.join("")}
+          <div class="members" data-login="${esc(login)}">${repos.map((r, i) => projectRow(r, i, opts, repos.length > 1)).join("")}</div>
         </details>
       </li>`;
-};
-
-// ---------- styles + scripts ----------
+}
 
 // Dark theme colours, used by both the system-setting rule and the toggle.
 const DARK = {
@@ -241,7 +210,6 @@ const DARK = {
   "--hover": "rgba(255, 255, 255, 0.03)",
   "--series": "#3987e5",
   "--merged": "#0ca30c",
-  "--add": "#3fb950",
   "--del": "#f07171",
 };
 const darkVars = (selector, close) =>
@@ -262,7 +230,6 @@ const CSS = `:root {
   --hover: rgba(11, 11, 11, 0.03);
   --series: #2a78d6;
   --merged: #0ca30c;
-  --add: #006300;
   --del: #b42d2d;
 }
 ${darkVars("@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=\"light\"])", "}")}
@@ -280,7 +247,6 @@ body {
 a { color: inherit; text-decoration: none; }
 a, button { touch-action: manipulation; }
 a:focus-visible, button:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; border-radius: 4px; }
-.muted { color: var(--ink-3); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg { fill: currentColor; }
 
@@ -291,6 +257,7 @@ svg { fill: currentColor; }
 
 .top { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; column-gap: 14px; }
 .top img { border-radius: 50%; box-shadow: 0 0 0 1px var(--line); }
+.top .who { overflow-wrap: anywhere; }
 .top h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 .top p { margin: 0; color: var(--ink-3); font-size: 14px; }
 nav { display: flex; gap: 18px; font-size: 14px; color: var(--ink-2); }
@@ -306,12 +273,11 @@ nav svg { width: 14px; height: 14px; opacity: .6; }
 .theme .sun { display: var(--show-sun); }
 .theme .moon { display: var(--show-moon); }
 
-.hero { margin: 72px 0 0; font-variant-numeric: normal; }
-.hero .num { margin: 0; font-size: clamp(64px, 12vw, 104px); line-height: .9; font-weight: 650; letter-spacing: -0.045em; }
-.hero .lede { margin: 14px 0 0; font-size: clamp(22px, 3.4vw, 30px); font-weight: 500; letter-spacing: -0.025em; line-height: 1.25; color: var(--ink-2); max-width: 24ch; text-wrap: balance; }
-.hero .lede b { color: var(--ink); font-weight: 600; }
-
-section { margin-top: 64px; }
+.hero { margin: 52px 0 0; font-variant-numeric: normal; }
+.lede { margin: 0; font-size: clamp(26px, 4vw, 36px); line-height: 1.22; font-weight: 600; letter-spacing: -.03em; }
+.lede span { display: block; text-wrap: balance; font-weight: 500; color: var(--ink-2); }
+.star-total { margin: 12px 0 0; color: var(--ink-3); font-size: 15px; }
+section { margin-top: 48px; }
 h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
 .section-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; margin-bottom: 18px; }
 
@@ -320,12 +286,12 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
 .tick { position: absolute; left: 0; right: 0; bottom: calc(var(--y) * 100%); border-top: 1px solid var(--grid); }
 .tick.base { border-top-color: var(--line-strong); }
 .tick i { position: absolute; right: calc(100% + 8px); top: -8px; font-style: normal; font-size: 11px; line-height: 16px; color: var(--ink-3); }
-.bars { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(var(--cols), 1fr); list-style: none; margin: 0; padding: 0; }
+.bars { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; }
 .bars li { position: relative; display: flex; align-items: flex-end; justify-content: center; }
 .bar { width: min(24px, 70%); height: calc(var(--h) * 100%); border-radius: 4px 4px 0 0; background: var(--series); transition: opacity .15s; }
 .bars:hover .bar { opacity: .45; }
 .bars li:hover .bar { opacity: 1; }
-.x { display: grid; grid-template-columns: repeat(var(--cols), 1fr); margin: 8px 0 0 28px; font-size: 11px; color: var(--ink-3); }
+.x { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); margin: 8px 0 0 28px; font-size: 11px; color: var(--ink-3); }
 .x span { grid-column: var(--c); grid-row: 1; justify-self: center; white-space: nowrap; }
 .x span:first-child { justify-self: start; }
 .tooltip {
@@ -351,41 +317,73 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
 .sort button[aria-pressed="true"] { font-weight: 500; }
 .sort button[aria-pressed="true"]::after { content: ""; width: 4px; height: 9px; margin-right: 3px; border-right: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); transform: translateY(-1px) rotate(45deg); }
 
+.sort-head .fold-all { margin-left: auto; }
+
 .fold-all { padding: 4px 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; font-size: 13px; white-space: nowrap; transition: color .15s; }
 .fold-all:hover { color: var(--ink); }
 .fold-all:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; border-radius: 3px; }
-.sort-head .fold-all { margin-left: auto; }
-.repo-sum { display: grid; grid-template-columns: minmax(0, 1fr) 12px; gap: 0 12px; cursor: pointer; list-style: none; }
-.repo-sum::-webkit-details-marker { display: none; }
-.repo-sum::after { content: ""; grid-column: 2; grid-row: 1; align-self: center; justify-self: center; width: 7px; height: 7px; border-right: 1.5px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2); transform: translateY(-2.5px) rotate(45deg); transition: transform .15s ease-out; }
-details[open] > .repo-sum::after { transform: translateY(2.5px) rotate(-135deg); }
-.repo-sum:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; border-radius: 4px; }
-@media (hover: hover) { .repo-sum:hover::after { border-color: var(--ink); } }
-
-.repos { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-.repo { display: grid; grid-template-columns: 24px 36px minmax(0, 1fr); gap: 0 16px; padding: 22px 0; border-bottom: 1px solid var(--line); }
-.rank { color: var(--ink-3); font-size: 13px; padding-top: 9px; }
-.owner { border-radius: 8px; box-shadow: 0 0 0 1px var(--line); background: var(--surface); }
-.repo-body { min-width: 0; }
-.repo-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
-.repo-name { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.repo-name:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
-.repo-meta { display: inline-flex; gap: 14px; font-size: 13px; color: var(--ink-3); }
-.lang, .stars { display: inline-flex; align-items: center; gap: 6px; }
+.fold-all:disabled { opacity: .5; cursor: default; }
+.filter { margin-bottom: 16px; }
+.filter input { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.filter input::placeholder { color: var(--ink-3); }
+.filter p { margin: 0; color: var(--ink-2); }
+.filter p:not(:empty) { margin-top: 12px; }
+.repos, .prs { list-style: none; margin: 0; padding: 0; }
+.repos { border-top: 1px solid var(--line); }
+.org { border-bottom: 1px solid var(--line); }
+.org[open] { padding-bottom: 16px; }
+summary { list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; border-radius: 4px; }
+summary::after { content: ""; justify-self: center; width: 7px; height: 7px; border-right: 1.5px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2); transform: translateY(-2px) rotate(45deg); transition: transform .15s ease-out; }
+details[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+.owner-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto 16px; gap: 16px; align-items: center; padding: 18px 0; }
+.owner-head img { border-radius: 9px; box-shadow: 0 0 0 1px var(--line); background: white; }
+.owner-info { font-size: 13px; color: var(--ink-3); }
+.owner-info strong { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.stars, .lang { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: var(--ink-3); }
+.stars svg { width: 14px; height: 14px; }
+/* Branch from the avatar to each visible project, stopping at the last one. */
+.members { --branch: 36px; margin: -8px 0 0 56px; }
+.project, .project-head { position: relative; }
+.project:not([hidden]) ~ .project { border-top: 1px solid var(--line); }
+.project[open]:has(~ .project:not([hidden])) { padding-bottom: 12px; }
+.project-head::before, .project:has(~ .project:not([hidden]))::before {
+  content: ""; position: absolute; left: calc(-1 * var(--branch)); top: -1px;
+  border-left: 1px solid var(--line-strong); pointer-events: none;
+}
+.project:has(~ .project:not([hidden]))::before { bottom: 0; }
+.project-head::before { width: calc(var(--branch) - 9px); height: 50%; border-bottom: 1px solid var(--line-strong); border-bottom-left-radius: 8px; }
+.project-head { display: flex; align-items: center; gap: 14px; min-height: 40px; }
+summary.project-head { min-height: 48px; padding-right: 5px; }
+.project-head > .lang { margin-left: auto; flex: none; }
+.project-title { display: flex; align-items: center; min-width: 0; }
+.project-title .project-link { display: grid; place-items: center; flex: 0 0 32px; height: 32px; margin: -5px 0; }
+.project-title .project-link:hover svg { color: var(--ink); }
+.project-name { font-size: 15px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.project-link svg { width: 14px; height: 14px; color: var(--ink-3); vertical-align: -1px; margin-left: 2px; }
+.project-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.project-meta { margin-left: auto; display: flex; flex: none; gap: 16px; font-size: 13px; color: var(--ink-3); }
 .lang i { width: 8px; height: 8px; border-radius: 50%; }
-.stars svg { width: 13px; height: 13px; }
-.desc { margin: 2px 0 0; font-size: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.prs { list-style: none; margin: 12px 0 0; padding: 0; }
-.pr { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 7px 10px; margin: 0 -10px; border-radius: 8px; transition: background-color .15s; }
-.pr:hover { background: var(--hover); }
-.state { display: inline-flex; align-self: center; color: var(--merged); }
+.desc { margin: 0; color: var(--ink-3); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; text-wrap: pretty; }
+.prs { margin-top: 6px; }
+.pr { position: relative; }
+/* Leave a small gap around each merge icon. */
+.pr:has(+ .pr:not([hidden]))::before {
+  content: ""; position: absolute; left: 7px; top: 30px; bottom: -8px;
+  border-left: 1px solid var(--line); pointer-events: none;
+}
+.pr a { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 8px; margin: 0 -8px; border-radius: 7px; transition: background-color .15s; }
+@media (hover: hover) {
+  .pr a:hover { background: var(--hover); }
+  .pr a:hover .pr-title { color: var(--ink); }
+  summary:hover::after { border-color: var(--ink); }
+}
+.state { display: flex; margin-top: 3px; color: var(--merged); }
 .state svg { width: 16px; height: 16px; }
-.pr-title { font-size: 14px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .15s; }
-.pr:hover .pr-title { color: var(--ink); }
-.pr-meta { display: inline-flex; gap: 14px; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
-.diff { min-width: 9ch; text-align: right; }
-.add { color: var(--add); } .del { color: var(--del); }
+.pr-title { font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; transition: color .15s; }
+.pr-meta time { min-width: 9ch; text-align: right; }
+.pr-meta { display: flex; gap: 14px; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
 
 footer {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
@@ -398,25 +396,45 @@ footer time { color: var(--ink-2); }
 .source svg { width: 14px; height: 14px; }
 
 @media (max-width: 640px) {
-  .wrap { padding-top: 28px; }
+  .wrap { padding: 28px 16px 56px; }
+  .finder h1 { overflow-wrap: anywhere; }
   .top { grid-template-columns: 44px minmax(0, 1fr) auto; row-gap: 10px; }
-  nav { grid-column: 2 / -1; grid-row: 2; gap: 20px; }
+  nav { grid-column: 2 / -1; grid-row: 2; gap: 16px; flex-wrap: wrap; }
   .theme { grid-column: 3; grid-row: 1; margin-right: -8px; }
-  .hero { margin-top: 48px; }
+  .hero, section { margin-top: 34px; }
+  .lede { font-size: clamp(20px, 6.1vw, 32px); letter-spacing: -.042em; hyphens: none; }
+  .star-total { margin-top: 8px; font-size: 14px; }
   .plot { height: 140px; }
   .sort-head h2 { width: 100%; }
   .sort-by { margin-left: 0; }
   .sort-pick, .fold-all { padding: 10px 0; margin: -6px 0; }
   .sort button { padding: 10px 8px; }
-  .repo { grid-template-columns: 36px minmax(0, 1fr); }
-  .rank { display: none; }
-  .pr { grid-template-columns: 16px minmax(0, 1fr); }
-  .pr-title { white-space: normal; }
-  .pr-meta { grid-column: 2; }
-  .diff { min-width: 0; }
+  .sort-head h2::after { content: none; }
+  .filter input { font-size: 16px; }
+  .owner-head { gap: 10px; padding: 16px 0; }
+  .owner-info, .stars { font-size: 12px; }
+  .members { --branch: 16px; margin: -6px 0 0 36px; }
+  .project-head::before { height: 22px; width: 9px; }
+  .project-head { min-height: 44px; gap: 8px; }
+  summary.project-head { display: grid; grid-template-columns: minmax(0, 1fr) 16px; padding: 10px 0; gap: 2px 8px; }
+  summary.project-head::after { grid-column: 2; grid-row: 1 / span 2; }
+  summary .project-meta { grid-column: 1; margin-left: 0; flex-wrap: wrap; gap: 2px 12px; }
+  .pr a { grid-template-columns: 16px minmax(0, 1fr); gap: 2px 8px; padding-block: 9px; }
+  .pr-meta time { min-width: 0; }
+  .pr-meta { grid-column: 2; font-size: 12px; gap: 10px; }
+}
+@media (max-width: 380px) {
+  .members { margin-left: 34px; }
+  .owner-head { grid-template-columns: 36px minmax(0, 1fr) auto 12px; gap: 2px 8px; }
+  .owner-head img { width: 36px; height: 36px; grid-row: 1 / 3; }
+  .owner-head::after { grid-column: 4; grid-row: 1; }
+  .owner-info { display: contents; }
+  .owner-info strong { grid-column: 2 / 4; }
+  .owner-info > span { grid-column: 2; grid-row: 2; }
+  .stars { grid-column: 3 / 5; grid-row: 2; justify-self: end; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, .tooltip, .sort-pick::after, .repo-sum::after { transition: none !important; }
+  *, .tooltip, .sort-pick::after, summary::after { transition: none !important; }
 }
 %%EXTRA_CSS%%`;
 
@@ -431,10 +449,9 @@ const by = {
 };
 function sortBy(key) {
   sortButtons.forEach((b) => b.setAttribute("aria-pressed", b.dataset.sort === key));
-  [...list.children].sort(by[key]).forEach((row, i) => {
-    row.querySelector(".rank").textContent = i + 1;
-    list.append(row);
-  });
+  for (const container of [list, ...list.querySelectorAll(".members")]) {
+    if (container.children.length > 1) container.append(...[...container.children].sort(by[key]));
+  }
 }
 sortButtons.forEach((btn) => btn.addEventListener("click", () => {
   const key = btn.dataset.sort;
@@ -443,10 +460,10 @@ sortButtons.forEach((btn) => btn.addEventListener("click", () => {
   if (key === sortButtons[0].dataset.sort) url.searchParams.delete("sort"); else url.searchParams.set("sort", key);
   history.replaceState(null, "", url);
 }));
-// The page is drawn in featured order; the first menu option is the default view.
+// The server renders the first menu option.
 const wanted = new URLSearchParams(location.search).get("sort");
 const initial = sortButtons.find((b) => b.dataset.sort === wanted) ?? sortButtons[0];
-if (initial) sortBy(initial.dataset.sort);
+if (initial && initial !== sortButtons[0]) sortBy(initial.dataset.sort);
 
 // Sort menu: choosing an option, clicking away, Escape or tabbing out closes it.
 const sortPick = document.querySelector(".sort-pick");
@@ -475,17 +492,52 @@ if (sortPick) {
   });
 }
 
-// Expand all / Collapse all. The label follows the rows, however they were opened.
+// Keep the directory usable while filtering, then restore the previous disclosures.
 const foldAll = document.querySelector(".fold-all");
 if (foldAll) {
-  const closedRow = () => document.querySelector(".repos > li > details:not([open])");
-  const label = () => { foldAll.textContent = closedRow() ? "Expand all" : "Collapse all"; };
+  const visible = () => [...list.querySelectorAll("li:not([hidden]) > .org, details.project:not([hidden])")];
+  const label = () => { foldAll.textContent = visible().some((row) => !row.open) ? "Expand all" : "Collapse all"; };
   foldAll.addEventListener("click", () => {
-    const open = Boolean(closedRow());
-    document.querySelectorAll(".repos > li > details").forEach((row) => { row.open = open; });
+    const rows = visible();
+    const open = rows.some((row) => !row.open);
+    rows.forEach((row) => { row.open = open; });
     label();
   });
-  document.querySelector(".repos").addEventListener("toggle", label, true);
+  // Expanding a directory fires a toggle event for every disclosure.
+  let frame;
+  list.addEventListener("toggle", () => {
+    frame ??= requestAnimationFrame(() => { frame = null; label(); });
+  }, true);
+
+  const filter = document.querySelector(".filter input");
+  let previous;
+  filter?.addEventListener("input", () => {
+    const query = filter.value.trim().toLowerCase();
+    previous ??= new Set(list.querySelectorAll("details[open]"));
+    for (const row of list.children) {
+      const org = row.querySelector(".org");
+      const members = row.querySelector(".members");
+      const owner = org.querySelector("strong").textContent.toLowerCase();
+      const login = members.dataset.login.toLowerCase();
+      let count = 0;
+      for (const project of members.children) {
+        const name = project.querySelector(".project-name").textContent.toLowerCase();
+        project.hidden = !owner.includes(query) && !(login + "/" + name).includes(query);
+        if (!project.hidden) count++;
+        if (!query && project.matches("details")) project.open = previous.has(project);
+      }
+      const info = row.querySelector(".owner-info");
+      info.querySelector(".total").hidden = count !== members.children.length;
+      info.querySelector(".matches").textContent = count && count < members.children.length
+        ? count + " of " + members.children.length + " projects" : "";
+      row.hidden = !count;
+      org.open = query ? count > 0 : previous.has(org);
+    }
+    if (!query) previous = null;
+    foldAll.disabled = !list.querySelector("li:not([hidden]) > .org");
+    filter.nextElementSibling.textContent = foldAll.disabled ? "No matching projects." : "";
+    label();
+  });
 }
 
 // Chart tooltip
@@ -493,6 +545,17 @@ const chart = document.querySelector(".chart");
 if (chart) {
   const tip = chart.querySelector(".tooltip");
   const bars = chart.querySelector(".bars");
+  // Keep the labels aligned with their months even when years are too close to label every one.
+  const axis = chart.querySelector(".x");
+  new ResizeObserver(() => {
+    let edge = -Infinity;
+    for (const label of axis.children) {
+      const { left, right } = label.getBoundingClientRect();
+      const fits = left >= edge;
+      label.style.visibility = fits ? "visible" : "hidden";
+      if (fits) edge = right + 8;
+    }
+  }).observe(axis);
   const show = (li) => {
     const box = chart.getBoundingClientRect();
     const r = li.getBoundingClientRect();
@@ -542,52 +605,12 @@ document.querySelector(".theme").addEventListener("click", () => {
 `;
 
 const FORM_CSS = `
-/* An index page: one-line rows that open in place. */
-.repos > .fold { grid-template-columns: 36px minmax(0, 1fr); padding: 16px 0; }
-.repos > .fold > .rank { display: none; }
-/* A stronger divider under an open row shows where it ends and the next one starts. */
-.repos > .fold:has(> details[open]) { padding-bottom: 22px; border-bottom-color: var(--line-strong); }
-.fold > details > summary { cursor: pointer; list-style: none; }
-.fold > details > summary::-webkit-details-marker { display: none; }
-.fold summary:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; border-radius: 4px; }
-.fold > details > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto 12px; align-items: center; gap: 2px 16px; min-height: 36px; }
-/* The chevron stays in one column, so rows line up however long the name is. */
-.fold > details > summary::after { content: ""; grid-column: 3; grid-row: 1; justify-self: center; width: 7px; height: 7px; border-right: 1.5px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2); transform: translateY(-2.5px) rotate(45deg); transition: transform .15s ease-out; }
-.fold > details[open] > summary::after { transform: translateY(2.5px) rotate(-135deg); }
-.fold .repo-meta, .fold .repo-meta .stars { color: var(--ink-2); }
-.fold-name { min-width: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-@media (hover: hover) { .fold > details > summary:hover::after { border-color: var(--ink); } }
-/* Open content uses the full row, including the space under the logo. */
-.fold > details > .fold-top, .fold > details > .prs { margin-left: -52px; }
-.fold > details > .pr-more { margin-left: -24px; }
-.fold-top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: 14px; }
-/* Full text in the darker ink: it is the one line that says what the repo is. */
-.fold-top .desc { flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink-2); white-space: normal; overflow: visible; text-overflow: clip; }
-.fold-top .repo-link { margin-left: auto; }
-.repo-link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 500; color: var(--ink); white-space: nowrap; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: text-decoration-color .15s; }
-.repo-link:hover { text-decoration-color: var(--ink); }
-.repo-link svg { width: 12px; height: 12px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0 -52px; }
-.chip, .pr-more button { padding: 5px 10px; border: 0; border-radius: 7px; background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; transition: background-color .15s, box-shadow .15s, color .15s; }
-.chip { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-weight: 400; font-variant-numeric: tabular-nums; }
-.chip[hidden] { display: none; }
-.chip span { color: var(--ink); font-weight: 500; }
-.chip[aria-pressed="true"] { background: var(--ink); color: var(--page); box-shadow: inset 0 0 0 1px var(--ink); }
-.chip[aria-pressed="true"] span { color: inherit; }
-.chip:focus-visible { outline: 2px solid var(--series); outline-offset: 1px; }
-.chip-more { color: var(--ink); font-weight: 500; }
-@media (hover: hover) { .chip:not([aria-pressed="true"]):hover, .pr-more button:hover { box-shadow: inset 0 0 0 1px var(--ink-3); } }
-.chip-panel { margin-left: -52px; }
 .pr[hidden] { display: none; }
-.pr-more { display: flex; align-items: center; gap: 8px; margin: 10px 0 0 28px; font-size: 13px; }
+.pr-more { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; font-size: 13px; }
+.pr-more button { padding: 8px 10px; border: 0; border-radius: 7px; background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); cursor: pointer; font: inherit; font-weight: 500; }
+.pr-more button:hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
 .pr-more button:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; border-radius: 3px; }
 .pr-count { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-@media (max-width: 640px) {
-  .fold > details > summary { grid-template-columns: minmax(0, 1fr) 12px; }
-  .fold > details > summary::after { grid-column: 2; grid-row: 1 / span 2; }
-  .fold .repo-meta { grid-column: 1; grid-row: 2; }
-}
-
 .checkbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; margin-bottom: 40px; padding-bottom: 20px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .checkbar > a { color: var(--ink-2); transition: color .15s; }
 .checkbar > a:hover { color: var(--ink); }
@@ -625,7 +648,7 @@ form[aria-busy="true"] .spin { display: block; }
   font: inherit; letter-spacing: inherit; caret-color: var(--merged);
 }
 .field input:focus { outline: none; }
-.field input::placeholder { color: var(--line-strong); }
+.field input::placeholder { color: var(--ink-3); }
 .finder .go { font-size: 16px; padding: 12px 20px; border-radius: 10px; }
 .finder .go .spin { width: 15px; height: 15px; }
 .error, .hint { margin: 16px 0 0; font-size: 14px; }
@@ -643,7 +666,7 @@ form[aria-busy="true"] .spin { display: block; }
 .finder[data-state]:not([data-state="failed"], [data-state="missing"]) .go { display: none; }
 .finder[data-state]:not([data-state="failed"], [data-state="missing"]) form { grid-template-columns: minmax(0, 1fr); }
 /* Shrink long names so the whole username stays visible. */
-.finder[data-state]:not([data-state="missing"]) .field { font-size: min(clamp(30px, 5.6vw, 52px), calc(min(100vw - 48px, 832px) * 1.9 / var(--chars, 1))); }
+.finder[data-state]:not([data-state="missing"]) .field { font-size: min(clamp(30px, 5.6vw, 52px), calc(min(100vw - 48px, 832px) * 1.9 / (11 + var(--chars, 0)))); }
 .finder[data-state]:not([data-state="missing"]) :is(.hint, .examples) { display: none; }
 .finder:is([data-state="failed"], [data-state="missing"]) .progress { display: none; }
 .finder:is([data-state="done"], [data-state="opening"]) .notify { display: none; }
@@ -670,15 +693,21 @@ form[aria-busy="true"] .spin { display: block; }
 .note { margin: 16px 0 0; color: var(--ink-3); font-size: 14px; }
 .empty { margin: 0; padding: 22px 0; border-top: 1px solid var(--line); color: var(--ink-3); }
 @media (max-width: 640px) {
-  .checkbar form { flex-basis: 100%; }
+  .checkbar form { flex-basis: 100%; min-width: 0; }
+  .checkbar input { font-size: 16px; }
   .finder { margin-top: 64px; }
-  .finder form { grid-template-columns: 1fr; }
+  .finder form { grid-template-columns: minmax(0, 1fr); }
+  .field { flex-direction: column; align-items: stretch; gap: 4px; }
+  .field > span:first-child { font-size: 16px; font-weight: 500; letter-spacing: normal; }
+  .field input { flex: none; width: 100%; }
+  .finder[data-state]:not([data-state="missing"]) .field {
+    font-size: clamp(16px, calc((100vw - 32px) * 1.6 / var(--chars)), 30px);
+  }
   .finder .go { width: 100%; }
   .finder[data-state]:not([data-state="failed"], [data-state="missing"]) h1 { display: flex; align-items: flex-end; min-height: 2.5em; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; border-right-color: currentColor; opacity: .5; }
-  .fold > details > summary::after { transition: none; }
   .meter .fill { transition: none; }
   .finder[data-state="searching"] .meter .fill { width: 100%; opacity: .4; animation: none; }
   .finder h1.who { animation: none; }
@@ -696,7 +725,7 @@ const busy = (form, user) => {
   input.readOnly = true;
   if (user) input.value = user;
 };
-// Repo chips: show one repo's PRs at a time.
+// Page through long PR lists.
 document.querySelector(".repos")?.addEventListener("click", (e) => {
   const control = e.target.closest(".pr-more button");
   if (control) {
@@ -720,21 +749,7 @@ document.querySelector(".repos")?.addEventListener("click", (e) => {
     } else {
       rows[before].querySelector("a").focus();
     }
-    return;
   }
-  const more = e.target.closest(".chip-more");
-  if (more) {
-    const revealed = [...more.parentElement.querySelectorAll(".chip[hidden]")];
-    revealed.forEach((chip) => { chip.hidden = false; });
-    more.remove();
-    revealed[0]?.focus();
-    return;
-  }
-  const chip = e.target.closest(".chip");
-  if (!chip) return;
-  const org = chip.closest(".org");
-  org.querySelectorAll(".chip:not(.chip-more)").forEach((c) => c.setAttribute("aria-pressed", c === chip));
-  org.querySelectorAll(".chip-panel").forEach((p) => { p.hidden = p.id !== chip.getAttribute("aria-controls"); });
 });
 // ?wait=1 is only how the page got here; keep it out of the address bar.
 if (new URLSearchParams(location.search).has("wait")) {
@@ -1063,12 +1078,11 @@ export function rank(allPrs, config = {}, { showAll = false } = {}) {
 // (no canonical URL, noindex, a bar to check another user, no "Featured" sort).
 export function contributionsPage(data, config = {}, opts = {}) {
   const { fetchedAt, profile } = data;
-  const { prs, repos } = rank(data.prs, config, opts);
+  const { prs, repos } = rank(data.prs, opts.check ? { ...config, sort: "prs" } : config, opts);
   // opts.window: on /check with a time filter, that window in words, like "12 months".
   const { ogImage = null, check = false, capped = false, window = "" } = opts;
   const opened = window ? ` opened in the last ${esc(window)}` : "";
-  const isIndex = check && repos.length >= INDEX_MIN_REPOS;
-  const items = isIndex ? groupByOrg(repos) : repos;
+  const showFilter = check && repos.length >= FILTER_MIN_REPOS;
 
   const totalStars = repos.reduce((s, r) => s + r.stargazerCount, 0);
   // The page content only changes when a newly shown PR is merged, so search
@@ -1112,14 +1126,14 @@ export function contributionsPage(data, config = {}, opts = {}) {
     .join("");
 
   // "Featured" means the owner's priority order, so only show it when there is one.
-  const sorts = isIndex
-    ? [["prs", "Most PRs"], ["stars", "Stars"], ["recent", "Recent"]]
-    : [
-        ["stars", "Stars"],
-        ...((config.priority ?? []).length ? [["featured", "Featured"]] : []),
-        ["recent", "Recent"], ["prs", "Most PRs"],
-      ];
+  const sorts = [
+    ...(!check && config.priority?.length ? [["featured", "Featured"]] : []),
+    ...(check ? [["prs", "Most PRs"]] : []),
+    ["stars", "Stars"], ["recent", "Recent"],
+    ...(!check ? [["prs", "Most PRs"]] : []),
+  ];
 
+  const items = groupByOwner(repos, sorts[0][0]);
   const sortOptions = `<div class="sort" role="group" aria-labelledby="sort-label" id="sort-options" hidden>
             ${sorts.map(([key, label], i) => `<button type="button" data-sort="${key}" aria-pressed="${i === 0}">${label}</button>`).join("\n            ")}
           </div>`;
@@ -1146,7 +1160,7 @@ ${ogImage ? `<meta property="og:image:width" content="1200">
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(ogImage ?? profile.avatar_url)}">
 <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, "\\u003c")}</script>
-<noscript><style>html .pr[hidden] { display: grid; } html .chip-panel[hidden] { display: block; } html .chip-panel::before { content: attr(data-name); display: block; margin-top: 16px; font-size: 14px; font-weight: 600; } html .chips, html .pr-more, html .sort-by, html .sort-menu, html .fold-all { display: none; } html .sort-head h2::after { content: none; }</style></noscript>`;
+<noscript><style>html .pr[hidden] { display: list-item; } html .pr-more, html .filter, html .sort-menu, html .sort-by, html .fold-all { display: none; } html .sort-head h2::after { content: none; }</style></noscript>`;
 
   const bar = check
     ? `  <div class="checkbar">
@@ -1168,8 +1182,8 @@ ${ogImage ? `<meta property="og:image:width" content="1200">
 
   <main id="main">
     <section class="hero">
-      <p class="num">${prs.length}</p>
-      <p class="lede">merged pull requests to <b>${repos.length} open-source projects</b> with ${compact(totalStars)} stars between them.</p>
+      <p class="lede">${plural(prs.length, "merged pull request")} <span>across ${plural(repos.length, "open-source project")}</span></p>
+      ${repos.length ? `<p class="star-total">${compact(totalStars)} GitHub ${totalStars === 1 ? "star" : "stars"} in total.</p>` : ""}
       ${window && prs.length ? `<p class="note">Only pull requests${opened}.</p>` : ""}
       ${capped ? `<p class="note">GitHub search returns at most 1,000 pull requests, so older ones may be missing.</p>` : ""}
     </section>
@@ -1181,14 +1195,18 @@ ${config.chart === false ? "" : `    <section aria-labelledby="activity">
 `}
     <section aria-labelledby="projects">
       ${repos.length ? `<div class="section-head sort-head">
-        <h2 id="projects"><b>${plural(repos.length, "repo")}</b> across <b>${plural(new Set(repos.map((r) => r.owner.login)).size, "org")}</b></h2>
+        <h2 id="projects"><b>${plural(repos.length, "repo")}</b> across <b>${plural(items.length, "org")}</b></h2>
         <span class="sort-by" id="sort-label">sorted by</span>
         ${sortMenu}
-        <button class="fold-all" type="button">${isIndex ? "Expand all" : "Collapse all"}</button>
+        <button class="fold-all" type="button">Expand all</button>
       </div>` : `<div class="section-head">
         <h2 id="projects">Projects</h2>
       </div>`}
-      ${repos.length ? `<ol class="repos">${items.map((x, i) => (x.repos ? orgRow(x, i) : repoRow(x, i, { foldLong: check, closed: isIndex }))).join("")}
+      ${showFilter ? `<div class="filter">
+        <input type="search" aria-label="Filter by organization or project" placeholder="Find a project or owner" autocomplete="off" spellcheck="false">
+        <p role="status"></p>
+      </div>` : ""}
+      ${repos.length ? `<ol class="repos">${items.map((x, i) => ownerRow(x, i, { check, showFilter })).join("")}
       </ol>` : `<p class="empty">No merged pull requests${opened} to public repos ${esc(name)} doesn't own.</p>`}
     </section>
   </main>
@@ -1234,7 +1252,7 @@ ${loading ? `<noscript><meta http-equiv="refresh" content="0; url=${esc(path)}?$
   <main id="main" class="finder"${loading ? ` data-state="searching" data-stream="${esc(path)}/stream${filter ? `?${filter}` : ""}"` : ""}>
     <h1>See anyone’s open-source contributions</h1>
     <form class="lookup" action="/check" method="get" role="search">
-      <label class="field"${loading ? ` style="--chars:${11 + user.length}"` : ""}>
+      <label class="field"${loading ? ` style="--chars:${user.length}"` : ""}>
         <span>github.com/</span>
         <input ${inputAttrs} value="${esc(user)}" placeholder="username…" aria-label="GitHub username"${error ? ` aria-invalid="true" aria-describedby="error"` : ""}${loading ? " readonly" : ""}>
         ${loading ? `<span class="meter" role="progressbar" aria-label="Pull requests found"><span class="fill"></span></span>` : ""}

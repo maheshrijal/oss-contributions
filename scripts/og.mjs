@@ -34,8 +34,8 @@ body {
 .who b { display: block; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
 .who span { color: #6f6e69; font-size: 22px; }
 h1 { margin: 56px 0 0; font-size: 84px; line-height: 1; font-weight: 650; letter-spacing: -0.045em; }
-ul { list-style: none; margin: auto 0 0; padding: 32px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 18px 48px; border-top: 1px solid rgba(11,11,11,.1); }
-li { display: flex; align-items: center; gap: 14px; font-size: 24px; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; }
+ul { list-style: none; margin: auto 0 0; padding: 32px 0 0; display: grid; grid-template-columns: 3fr 2fr; gap: 18px 48px; border-top: 1px solid rgba(11,11,11,.1); }
+li { display: flex; align-items: center; gap: 14px; font-size: 20px; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; }
 li img { width: 36px; height: 36px; border-radius: 8px; box-shadow: 0 0 0 1px rgba(11,11,11,.08); background: #fff; flex: none; }
 li > span { overflow: hidden; text-overflow: ellipsis; }
 .muted { color: #6f6e69; font-weight: 400; }

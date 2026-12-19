@@ -31,7 +31,7 @@ query($q: String!, $endCursor: String) {
         title url number state createdAt mergedAt additions deletions
         repository {
           nameWithOwner url description stargazerCount isPrivate
-          owner { login avatarUrl }
+          owner { login avatarUrl ... on Organization { name } }
           primaryLanguage { name color }
         }
       }
