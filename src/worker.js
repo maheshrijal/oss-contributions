@@ -48,10 +48,10 @@ query($login: String!, $q: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
-        title url number state createdAt mergedAt additions deletions
+        title url number state createdAt mergedAt
         repository {
           nameWithOwner url description stargazerCount isPrivate
-          owner { login avatarUrl __typename }
+          owner { login avatarUrl ... on Organization { name } }
           primaryLanguage { name color }
         }
       }

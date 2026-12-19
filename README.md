@@ -36,7 +36,7 @@ npm run og      # re-render static/og.png, the link-preview image (needs Chrome)
 | `site.noindex` | `true` adds a robots meta tag and a `robots.txt` that keep search engines out |
 | `site.title`, `site.links` | Page title and header links |
 
-Repos in `priority` come first. The rest follow `sort`, and ties go to the repo with more stars. This order is the "Featured" view. The page opens sorted by stars; visitors can switch to Featured, most recent merge, or number of PRs from the menu above the list.
+Repos in `priority` come first. The rest follow `sort`, and ties go to the repo with more stars. This order is the "Featured" view. The portfolio opens in Featured order when a priority list is set. Each owner appears at the position of its first project. Visitors can also sort by stars, most recent merge, or number of PRs.
 
 ## Deploy
 
@@ -59,7 +59,7 @@ While a result loads, the page reads live progress from `/check/<username>/strea
 
 If the site runs out of GitHub's hourly limit, visitors see when to try again. The Worker writes the remaining limit to Workers Logs as `github_rate_limit_remaining`. Visitors don't see it.
 
-Accounts with 10 or more repos get a shorter list. It has one closed row for each GitHub org or lone repo, with repo chips inside each org, and an **Expand all** button. On any `/check` page, a long PR list shows 10 PRs first, with a button to show more.
+Both pages group projects by their GitHub owner and start with all rows collapsed. Sorting applies to owners and their projects. On `/check`, the owners with the most contributions appear first. Results with 10 or more projects include a filter for owner and project names. **Expand all** opens every matching owner and project. Long PR lists on `/check` show 10 PRs first, with a button to show more.
 
 The Worker needs a `GITHUB_TOKEN` secret: a fine-grained GitHub token with read-only access to public repositories. Set it with `npx wrangler versions secret put GITHUB_TOKEN`.
 
