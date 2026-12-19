@@ -124,7 +124,7 @@ const prList = (prs, foldLong) => {
 // Offer a project filter on large /check results.
 const FILTER_MIN_REPOS = 10;
 
-function groupByOwner(repos, check) {
+function groupByOwner(repos, defaultSort) {
   const groups = new Map();
   for (const repo of repos) {
     const { login, name, avatarUrl } = repo.owner;
@@ -139,7 +139,12 @@ function groupByOwner(repos, check) {
   }
   // Map insertion order preserves the first featured project for each owner.
   const items = [...groups.values()];
-  if (check) items.sort((a, b) => b.prCount - a.prCount || b.stargazerCount - a.stargazerCount);
+  if (defaultSort === "prs") items.sort((a, b) => b.prCount - a.prCount || b.stargazerCount - a.stargazerCount);
+  if (defaultSort === "stars") {
+    const byStars = (a, b) => b.stargazerCount - a.stargazerCount;
+    items.sort(byStars);
+    for (const owner of items) owner.repos.sort(byStars);
+  }
   return items;
 }
 
@@ -321,7 +326,8 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
 .filter { margin-bottom: 16px; }
 .filter input { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
 .filter input::placeholder { color: var(--ink-3); }
-.filter p { color: var(--ink-2); }
+.filter p { margin: 0; color: var(--ink-2); }
+.filter p:not(:empty) { margin-top: 12px; }
 .repos, .prs { list-style: none; margin: 0; padding: 0; }
 .repos { border-top: 1px solid var(--line); }
 .org { border-bottom: 1px solid var(--line); }
@@ -529,7 +535,7 @@ if (foldAll) {
     }
     if (!query) previous = null;
     foldAll.disabled = !list.querySelector("li:not([hidden]) > .org");
-    filter.nextElementSibling.hidden = !foldAll.disabled;
+    filter.nextElementSibling.textContent = foldAll.disabled ? "No matching projects." : "";
     label();
   });
 }
@@ -1077,7 +1083,6 @@ export function contributionsPage(data, config = {}, opts = {}) {
   const { ogImage = null, check = false, capped = false, window = "" } = opts;
   const opened = window ? ` opened in the last ${esc(window)}` : "";
   const showFilter = check && repos.length >= FILTER_MIN_REPOS;
-  const items = groupByOwner(repos, check);
 
   const totalStars = repos.reduce((s, r) => s + r.stargazerCount, 0);
   // The page content only changes when a newly shown PR is merged, so search
@@ -1128,6 +1133,7 @@ export function contributionsPage(data, config = {}, opts = {}) {
     ...(!check ? [["prs", "Most PRs"]] : []),
   ];
 
+  const items = groupByOwner(repos, sorts[0][0]);
   const sortOptions = `<div class="sort" role="group" aria-labelledby="sort-label" id="sort-options" hidden>
             ${sorts.map(([key, label], i) => `<button type="button" data-sort="${key}" aria-pressed="${i === 0}">${label}</button>`).join("\n            ")}
           </div>`;
@@ -1198,7 +1204,7 @@ ${config.chart === false ? "" : `    <section aria-labelledby="activity">
       </div>`}
       ${showFilter ? `<div class="filter">
         <input type="search" aria-label="Filter by organization or project" placeholder="Find a project or owner" autocomplete="off" spellcheck="false">
-        <p role="status" hidden>No matching projects.</p>
+        <p role="status"></p>
       </div>` : ""}
       ${repos.length ? `<ol class="repos">${items.map((x, i) => ownerRow(x, i, { check, showFilter })).join("")}
       </ol>` : `<p class="empty">No merged pull requests${opened} to public repos ${esc(name)} doesn't own.</p>`}
